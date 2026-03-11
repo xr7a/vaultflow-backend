@@ -1,0 +1,559 @@
+openapi: 3.1.0
+info:
+  title: VaultFlow Backend API
+  version: 1.1.0
+  description: Managed API bridge between VaultFlow, CouchDB LiveSync, and an OpenAI-compatible LLM.
+servers:
+  - url: http://localhost:8080
+paths:
+  /healthz:
+    get:
+      summary: Liveness probe
+      responses:
+        '200':
+          description: Service is alive.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+  /readyz:
+    get:
+      summary: Readiness probe
+      responses:
+        '200':
+          description: Service is ready.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+        '503':
+          description: CouchDB is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/projects:
+    get:
+      summary: List managed projects
+      parameters:
+        - in: query
+          name: status
+          required: false
+          schema:
+            type: string
+            enum: [seed, active, waiting, done, cancelled]
+      responses:
+        '200':
+          description: Managed project list.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Project'
+    post:
+      summary: Create a managed project note
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProjectCreateRequest'
+      responses:
+        '201':
+          description: Created project.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Project'
+        '400':
+          description: Invalid payload.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/projects/{uuid}:
+    patch:
+      summary: Update managed project fields
+      parameters:
+        - in: path
+          name: uuid
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProjectPatchRequest'
+      responses:
+        '200':
+          description: Updated project.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Project'
+        '400':
+          description: Invalid payload.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Project not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '409':
+          description: CouchDB conflict after retries.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/tasks:
+    get:
+      summary: List managed tasks
+      parameters:
+        - in: query
+          name: project_uuid
+          required: false
+          schema:
+            type: string
+        - in: query
+          name: status
+          required: false
+          schema:
+            type: string
+            enum: [seed, active, waiting, done, cancelled]
+      responses:
+        '200':
+          description: Managed task list.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Task'
+    post:
+      summary: Create a managed task note
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaskCreateRequest'
+      responses:
+        '201':
+          description: Created task.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        '400':
+          description: Invalid payload.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Project not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/tasks/{uuid}:
+    patch:
+      summary: Update a managed task
+      parameters:
+        - in: path
+          name: uuid
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaskPatchRequest'
+      responses:
+        '200':
+          description: Updated task.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        '400':
+          description: Invalid payload.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Task or target project not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '409':
+          description: CouchDB conflict after retries.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/inbox:
+    get:
+      summary: List managed inbox notes
+      description: Returns only notes under 00_inbox/vaultflow/ with vf_managed true and vf_type inbox.
+      responses:
+        '200':
+          description: Managed inbox notes.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/InboxNote'
+    post:
+      summary: Create a managed inbox note
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InboxCreateRequest'
+      responses:
+        '201':
+          description: Created inbox note.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InboxNote'
+        '400':
+          description: Invalid payload.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/inbox/enrich:
+    post:
+      summary: Enrich one or many managed inbox notes with AI metadata
+      description: Accepts a single managed inbox note id/path or enriches all managed inbox notes under `00_inbox/vaultflow/`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EnrichRequest'
+      responses:
+        '200':
+          description: Per-note enrichment result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EnrichBatchResult'
+        '400':
+          description: Invalid payload.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /api/start:
+    get:
+      summary: Pick one managed project and suggested action using AI
+      parameters:
+        - in: query
+          name: time
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+        - in: query
+          name: energy
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 3
+      responses:
+        '200':
+          description: Suggested project and action.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StartSuggestion'
+        '400':
+          description: Invalid query parameters.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: No candidate projects found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: LLM unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+components:
+  schemas:
+    HealthResponse:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+    ErrorEnvelope:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        details:
+          description: Additional debug context.
+    Project:
+      type: object
+      required: [id, uuid, title, body, status, vf_tags, open_task_count, total_task_count, mtime]
+      properties:
+        id:
+          type: string
+        uuid:
+          type: string
+        title:
+          type: string
+        body:
+          type: string
+        status:
+          type: string
+          enum: [seed, active, waiting, done, cancelled]
+        vf_tags:
+          type: array
+          items:
+            type: string
+        vf_ai_summary:
+          type:
+            - string
+            - 'null'
+        vf_created_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        open_task_count:
+          type: integer
+        total_task_count:
+          type: integer
+        mtime:
+          type: integer
+          format: int64
+    ProjectCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [title]
+      properties:
+        title:
+          type: string
+        body:
+          type: string
+        status:
+          type: string
+          enum: [seed, active, waiting, done, cancelled]
+        vf_tags:
+          type: array
+          items:
+            type: string
+        vf_ai_summary:
+          type: string
+    ProjectPatchRequest:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        title:
+          type: string
+        body:
+          type: string
+        status:
+          type: string
+          enum: [seed, active, waiting, done, cancelled]
+        vf_tags:
+          type: array
+          items:
+            type: string
+        vf_ai_summary:
+          type: string
+    Task:
+      type: object
+      required: [id, uuid, project_uuid, title, body, status, vf_tags, mtime]
+      properties:
+        id:
+          type: string
+        uuid:
+          type: string
+        project_uuid:
+          type: string
+        title:
+          type: string
+        body:
+          type: string
+        status:
+          type: string
+          enum: [seed, active, waiting, done, cancelled]
+        vf_tags:
+          type: array
+          items:
+            type: string
+        vf_created_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        source_inbox_id:
+          type:
+            - string
+            - 'null'
+        mtime:
+          type: integer
+          format: int64
+    TaskCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [project_uuid, title]
+      properties:
+        project_uuid:
+          type: string
+        title:
+          type: string
+        body:
+          type: string
+        status:
+          type: string
+          enum: [seed, active, waiting, done, cancelled]
+        vf_tags:
+          type: array
+          items:
+            type: string
+        source_inbox_id:
+          type: string
+    TaskPatchRequest:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        project_uuid:
+          type: string
+        title:
+          type: string
+        body:
+          type: string
+        status:
+          type: string
+          enum: [seed, active, waiting, done, cancelled]
+        vf_tags:
+          type: array
+          items:
+            type: string
+    InboxNote:
+      type: object
+      required: [id, title, body, vf_tags, mtime]
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        body:
+          type: string
+        vf_ai_summary:
+          type:
+            - string
+            - 'null'
+        vf_tags:
+          type: array
+          items:
+            type: string
+        vf_enriched_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        links:
+          type: array
+          items:
+            $ref: '#/components/schemas/NoteLink'
+        mtime:
+          type: integer
+          format: int64
+    InboxCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [title]
+      properties:
+        title:
+          type: string
+        body:
+          type: string
+    EnrichRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        all:
+          type: boolean
+      oneOf:
+        - required: [id]
+        - required: [all]
+    EnrichFailure:
+      type: object
+      required: [id, error]
+      properties:
+        id:
+          type: string
+        error:
+          type: string
+    EnrichBatchResult:
+      type: object
+      required: [processed, failed]
+      properties:
+        processed:
+          type: array
+          items:
+            $ref: '#/components/schemas/InboxNote'
+        failed:
+          type: array
+          items:
+            $ref: '#/components/schemas/EnrichFailure'
+    NoteLink:
+      type: object
+      required: [kind, raw, target, display, external]
+      properties:
+        kind:
+          type: string
+          enum: [wikilink, markdown]
+        raw:
+          type: string
+        target:
+          type: string
+        display:
+          type: string
+        external:
+          type: boolean
+    StartSuggestion:
+      type: object
+      required: [project, reasoning, suggested_action]
+      properties:
+        project:
+          $ref: '#/components/schemas/Project'
+        reasoning:
+          type: string
+        suggested_action:
+          type: string
