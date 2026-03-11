@@ -16,5 +16,5 @@ FROM gcr.io/distroless/static-debian12:nonroot
 WORKDIR /app
 COPY --from=builder /out/vaultflow-backend /app/vaultflow-backend
 COPY config.yaml /app/config.yaml
-EXPOSE 8080
+EXPOSE 8082
 ENTRYPOINT ["/app/vaultflow-backend"]
